@@ -36,12 +36,12 @@
 import { runBars, type BarsState, type OrderInput } from './vendor/makefun-bars.ts';
 
 // ---- tunables (kept boring on purpose; see README for the rationale) ----
-const PROBE_WEIGHT = 0.09; // per-symbol weight of the opening probe buys
+const PROBE_WEIGHT = 0.10; // per-symbol weight of the opening probe buys
 const MAX_WEIGHT = 0.24; // per-symbol target cap, inside the 25% hard cap
 const MAX_EXPOSURE = 0.97; // never target a fully-invested book
-const ROTATE_EVERY = 4; // bars between scheduled rotations
-const BAND = 0.035; // no-trade band, as a fraction of equity
-const MIN_TRADE_FRAC = 0.006; // ignore dust trades below this equity fraction
+const ROTATE_EVERY = 6; // bars between scheduled rotations
+const BAND = 0.06; // no-trade band, as a fraction of equity
+const MIN_TRADE_FRAC = 0.012; // ignore dust trades below this equity fraction
 const STOP_LOSS = -0.045; // exit a loser past this return vs average cost
 const DD_BRAKE = 0.09; // halve exposure after this peak-to-now drawdown
 const SLIPPAGE_BPS = 300; // generous cap: fills matter more than impact here
@@ -219,13 +219,19 @@ await runBars({
 
     // Exposure: full when breadth is strong and the median coin rises,
     // scaled down toward cash as either leg deteriorates.
-    let exposure = MAX_EXPOSURE * (0.25 + 0.75 * breadth);
-    if (med12 < 0) exposure *= Math.max(0.15, 1 + med12 * 6);
+    let exposure = MAX_EXPOSURE * Math.min(1, Math.max(0.12, (breadth - 0.2) / 0.6));
+    if (med12 < -0.005) exposure *= Math.max(0.12, 1 + med12 * 10);
+    if (med12 > 0.01 && breadth >= 0.6) exposure = MAX_EXPOSURE;
     if (peakEquity > 0 && equity / peakEquity - 1 <= -DD_BRAKE) exposure *= 0.5;
 
-    // Target weights proportional to positive scores, capped, with the
-    // cap overflow redistributed once to the uncapped names.
-    const positive = priced.filter((sym) => (scores.get(sym) ?? 0) > 0);
+    // Target weights: the three strongest positive scores share the
+    // exposure in proportion to score, capped per symbol with the cap
+    // overflow redistributed once to the uncapped names. Everything
+    // else targets zero — concentration is the point.
+    const positive = priced
+      .filter((sym) => (scores.get(sym) ?? 0) > 0.002)
+      .sort((x, y) => (scores.get(y) ?? 0) - (scores.get(x) ?? 0))
+      .slice(0, 3);
     const targets = new Map<string, number>();
     if (positive.length > 0 && exposure > 0) {
       const totalScore = positive.reduce((acc, sym) => acc + (scores.get(sym) ?? 0), 0);
